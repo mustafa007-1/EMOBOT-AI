@@ -1,5 +1,5 @@
 # EmoVoice AI — runtime + training dependencies
-# Python 3.10 – 3.13. FFmpeg must also be installed and on PATH (see README).
+# Python 3.10 – 3.14. FFmpeg must also be installed and on PATH (see README).
 #
 # Install:  pip install -r requirements.txt
 # CPU-only PyTorch (smaller download), install it first:
@@ -20,11 +20,11 @@ numpy>=1.26,<3.0
 
 # --- Acoustic model ---
 # ser_lstm_model.keras was saved with Keras 3.14; older Keras cannot load it.
-tensorflow>=2.20,<2.22
+tensorflow>=2.20,<2.23          # Python 3.14 needs 2.22
 keras>=3.14,<4.0
 
 # --- Speech-to-text & text sentiment ---
-SpeechRecognition>=3.10,<4.0
+SpeechRecognition>=3.10.4,<4.0      # first versions with a configurable (https) endpoint
 transformers>=4.44,<6.0
 torch>=2.3
 

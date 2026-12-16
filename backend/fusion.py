@@ -73,6 +73,8 @@ def fuse(text_intent: Optional[TextIntent], voice_emotion: Optional[str], voice_
             return FusionResult("Bittersweet / Melancholic Positivity", mode)
         if emotion in ("calm", "neutral"):
             return FusionResult("Calm Positive / Content", mode)
+        if emotion is None:  # words alone cannot tell a genuine tone from a sarcastic one
+            return FusionResult("Positive Intent", mode)
         return FusionResult("Genuine Positive Emotion", mode)
 
     # Neutral text

@@ -2,52 +2,23 @@
 
 import subprocess
 
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from backend import app as app_module
-from backend.app import Models, TranscriptionUnavailable, app
+from backend.app import app
 from backend.features import EMOTIONS
 
 
-class FakeModels:
-    def __init__(self):
-        self.transcript = "great job everyone"
-        self.sentiment_result = ("POSITIVE", 0.98)
-        self.voice = "angry"
-        self.asr_down = False
-        self.acoustic_fails = False
-        self.acoustic_calls = []
-
-    def acoustic(self, windows):
-        if self.acoustic_fails:
-            raise RuntimeError("model crashed")
-        self.acoustic_calls.append(windows.shape)
-        probs = np.full((len(windows), len(EMOTIONS)), 0.02)
-        probs[:, EMOTIONS.index(self.voice)] = 0.86
-        return probs
-
-    def sentiment(self, text):
-        return self.sentiment_result
-
-    def transcribe(self, path):
-        if self.asr_down:
-            raise TranscriptionUnavailable("network down")
-        return self.transcript
-
-
 @pytest.fixture
-def fake():
-    return FakeModels()
-
-
-@pytest.fixture
-def client(fake):
-    app.state.models = Models(acoustic=fake.acoustic, sentiment=fake.sentiment, transcribe=fake.transcribe)
+def client(fake_app):
     with TestClient(app) as test_client:
         yield test_client
-    app.state.models = None
+
+
+@pytest.fixture
+def fake(fake_app):
+    return fake_app
 
 
 ORIGIN = "http://127.0.0.1:5500"  # where the frontend is served from
@@ -162,3 +133,18 @@ def test_browser_webm_recording_is_decoded(client, fake, tmp_path, wav_bytes):
     res = post(client, webm.read_bytes(), name="live_recording.webm")
     assert res.status_code == 200
     assert res.json()["duration_seconds"] == pytest.approx(2.0, abs=0.1)
+
+
+@pytest.mark.parametrize("extension, codec", [("opus", "libopus"), ("aac", "aac")])
+def test_phone_voice_notes_are_accepted(client, tmp_path, wav_bytes, extension, codec):
+    """WhatsApp, for one, saves voice notes as .opus files."""
+    wav, note = tmp_path / "clip.wav", tmp_path / f"note.{extension}"
+    wav.write_bytes(wav_bytes)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(wav), "-c:a", codec, str(note)], check=True)
+    assert post(client, note.read_bytes(), name=note.name).status_code == 200
+
+
+def test_root_opens_the_web_page(client):
+    res = client.get("/")
+    assert res.url.path == "/app/"
+    assert "EmoVoice" in res.text

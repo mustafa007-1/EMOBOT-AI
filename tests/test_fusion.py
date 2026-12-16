@@ -31,8 +31,9 @@ def test_multimodal_rules(text, voice, expected):
 
 
 def test_unreliable_voice_falls_back_to_text_only():
+    """Without a usable voice signal, "genuine" would be a guess: it could just as well be sarcasm."""
     result = fuse("positive", "angry", voice_score=0.2)
-    assert result.decision == "Genuine Positive Emotion"
+    assert result.decision == "Positive Intent"
     assert result.mode == "text_only"
 
 

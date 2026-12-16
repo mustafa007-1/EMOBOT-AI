@@ -9,12 +9,13 @@ Pipeline for every request:
 The two paths are independent: if no speech is recognized (or the ASR service
 is unreachable) the voice path still produces a result.
 
-Run from the repository root:
+Run from the repository root, then open http://127.0.0.1:8000 for the web page:
     uvicorn backend.app:app --reload
 """
 
 from __future__ import annotations
 
+import http.client
 import logging
 import os
 import shutil
@@ -31,7 +32,8 @@ import librosa
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pydub import AudioSegment
 
@@ -63,8 +65,11 @@ MIN_AUDIO_SECONDS = float(os.getenv("EMOVOICE_MIN_AUDIO_SECONDS", "0.3"))
 VOICE_THRESHOLD = float(os.getenv("EMOVOICE_VOICE_THRESHOLD", str(DEFAULT_VOICE_THRESHOLD)))
 TEXT_NEUTRAL_THRESHOLD = float(os.getenv("EMOVOICE_TEXT_NEUTRAL_THRESHOLD", str(DEFAULT_TEXT_NEUTRAL_THRESHOLD)))
 ASR_LANGUAGE = os.getenv("EMOVOICE_ASR_LANGUAGE", "en-US")
+# The SpeechRecognition library defaults to plain http://, which would send
+# people's voice recordings over the network unencrypted.
+ASR_ENDPOINT = "https://www.google.com/speech-api/v2/recognize"
 ASR_TIMEOUT_SECONDS = float(os.getenv("EMOVOICE_ASR_TIMEOUT", "10"))
-ALLOWED_EXTENSIONS = {".webm", ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".mp4"}
+ALLOWED_EXTENSIONS = {".webm", ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".mp4"}
 # Clips whose loudest sample is below this level are treated as silence
 # (muted or unplugged microphone) instead of being classified.
 SILENCE_DBFS = -60.0
@@ -135,11 +140,14 @@ def make_google_transcriber() -> Callable[[str], Optional[str]]:
         with sr.AudioFile(wav_path) as source:
             audio = recognizer.record(source)
         try:
-            return recognizer.recognize_google(audio, language=ASR_LANGUAGE) or None
+            return recognizer.recognize_google(audio, language=ASR_LANGUAGE, endpoint=ASR_ENDPOINT) or None
         except sr.UnknownValueError:
             return None  # audio decoded fine but contained no recognizable speech
-        except sr.RequestError as exc:
-            raise TranscriptionUnavailable(str(exc)) from exc
+        except (sr.RequestError, OSError, http.client.HTTPException, ValueError) as exc:
+            # The library wraps only some failures in RequestError. Timeouts and
+            # dropped connections (OSError), truncated replies (HTTPException) and
+            # non-JSON replies (ValueError) reach us unwrapped.
+            raise TranscriptionUnavailable(f"{type(exc).__name__}: {exc}") from exc
     return transcribe
 
 
@@ -158,7 +166,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="EmoVoice AI — Multimodal Emotion Fusion API", version="2.1.0", lifespan=lifespan)
+app = FastAPI(title="EmoVoice AI — Multimodal Emotion Fusion API", version="2.2.0", lifespan=lifespan)
 
 
 def too_large_message() -> str:
@@ -250,6 +258,14 @@ def predict_voice_emotion(models: Models, wav_path: Path) -> Tuple[str, float, D
 # ----------------------------------------------------------------------------
 # Routes
 # ----------------------------------------------------------------------------
+@app.get("/", include_in_schema=False)
+def open_web_page() -> RedirectResponse:
+    return RedirectResponse("/app/")
+
+
+app.mount("/app", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")
+
+
 @app.get("/health")
 def health(request: Request) -> dict:
     return {"status": "ok", "models_loaded": getattr(request.app.state, "models", None) is not None}
