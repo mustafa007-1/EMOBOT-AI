@@ -1,7 +1,9 @@
 import librosa
 import numpy as np
+import pytest
 
-from backend.features import MAX_LEN, N_MFCC, extract_mfcc, fit_to_window, sliding_windows
+from backend.features import (LEAD_SECONDS, MAX_LEN, N_MFCC, SAMPLE_RATE, extract_mfcc, fit_to_window,
+                              speech_windows)
 
 
 def original_extract_mfcc(file_path, max_len=150):
@@ -26,16 +28,41 @@ def test_fit_to_window_pads_and_truncates():
     assert fit_to_window(np.ones((400, N_MFCC))).shape == (MAX_LEN, N_MFCC)
 
 
-def test_short_clip_gives_single_training_window():
-    frames = np.random.rand(120, N_MFCC)
-    windows = sliding_windows(frames)
-    assert windows.shape == (1, MAX_LEN, N_MFCC)
-    np.testing.assert_array_equal(windows[0], fit_to_window(frames))
+SR = SAMPLE_RATE
 
 
-def test_long_clip_is_fully_covered():
-    frames = np.random.rand(600, N_MFCC)  # ~14 s
-    windows = sliding_windows(frames)
+def speech(seconds):
+    """A loud tone standing in for speech."""
+    return 0.3 * np.sin(2 * np.pi * 220 * np.arange(int(seconds * SR)) / SR).astype(np.float32)
+
+
+def quiet(seconds):
+    return np.zeros(int(seconds * SR), dtype=np.float32)
+
+
+def test_short_speech_is_heard_in_one_window():
+    assert speech_windows(speech(2)).shape == (1, MAX_LEN, N_MFCC)
+
+
+@pytest.mark.parametrize("before, after", [(0, 0), (1, 1.5), (3, 0), (0, 3)])
+def test_silence_around_the_speech_does_not_change_the_input(before, after):
+    """People start talking at once, or after a pause; the model must hear the same thing."""
+    expected = speech_windows(speech(2))
+    windows = speech_windows(np.concatenate([quiet(before), speech(2), quiet(after)]))
+    assert windows.shape == expected.shape, "silence must not get a window, and a vote, of its own"
+    # The trim works in steps of one frame, so the edges can move by a frame.
+    assert np.abs(windows[0][50:120] - expected[0][50:120]).mean() < 2
+
+
+def test_long_speech_is_fully_covered():
+    windows = speech_windows(speech(10))
     assert windows.shape[1:] == (MAX_LEN, N_MFCC)
-    assert windows.shape[0] == 7           # starts 0, 75, ..., 450
-    np.testing.assert_array_equal(windows[-1], frames[450:600])
+    energy = windows[:, :, 0]  # the first coefficient follows loudness
+    lead = int(LEAD_SECONDS * SR / 512)
+    for window in energy:      # every window: quiet first, then speech right to the end
+        assert window[lead + 5:].min() > window[:lead - 5].max()
+    assert len(windows) == 8
+
+
+def test_silence_only_still_gives_a_window():
+    assert speech_windows(quiet(1)).shape == (1, MAX_LEN, N_MFCC)

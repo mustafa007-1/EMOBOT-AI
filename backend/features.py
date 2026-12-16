@@ -15,7 +15,12 @@ import numpy as np
 SAMPLE_RATE = 22050        # librosa's default rate, used during training
 RES_TYPE = "kaiser_fast"   # resampler used during training (needs `resampy`)
 N_MFCC = 40                # coefficients per frame
-MAX_LEN = 150              # frames per window (~3.5 s at 22.05 kHz, hop 512)
+HOP_LENGTH = 512           # samples between frames (librosa's default)
+MAX_LEN = 150              # frames per window (~3.5 s)
+
+# --- Layout of the training clips, reproduced for every recording ------------
+LEAD_SECONDS = 1.0         # quiet before the speech (the RAVDESS median)
+SPEECH_TOP_DB = 30         # anything this far below the loudest part counts as quiet
 
 # RAVDESS emotion codes 01..08, in model output order.
 EMOTIONS = ["neutral", "calm", "happy", "sad", "angry", "fearful", "disgust", "surprised"]
@@ -44,18 +49,29 @@ def extract_mfcc(path: str | Path) -> np.ndarray:
     return fit_to_window(mfcc_frames(load_audio(path)))
 
 
-def sliding_windows(frames: np.ndarray, max_len: int = MAX_LEN, hop: int | None = None) -> np.ndarray:
-    """Split a clip of any length into model-sized windows, shape (n_windows, max_len, N_MFCC).
+def speech_windows(audio: np.ndarray) -> np.ndarray:
+    """Cut a recording into model inputs laid out like the training clips.
 
-    Clips no longer than one window produce exactly the training-time input.
-    Longer clips are covered by 50%-overlapping windows so the model hears the
-    whole utterance instead of only its first ~3.5 seconds.
+    Returns shape (n_windows, MAX_LEN, N_MFCC). Every RAVDESS clip has about a second
+    of quiet, one short sentence, and quiet again, and the model is only reliable on
+    that layout: speech that starts at once, or a window holding mostly silence, is
+    heard as "calm" whatever the tone. So the quiet ends are removed and each window
+    is rebuilt as LEAD_SECONDS of quiet, then speech, then quiet to fill it up.
+    Speech too long for one window is split into windows that overlap by half, the
+    last one ending exactly where the speech ends.
     """
-    n_frames = frames.shape[0]
-    if n_frames <= max_len:
-        return fit_to_window(frames, max_len)[np.newaxis]
-    hop = hop or max_len // 2
-    # Stop as soon as a window reaches the end of the clip, so the final window
-    # always holds more than (max_len - hop) real, non-padded frames.
-    starts = range(0, n_frames - max_len + hop, hop)
-    return np.stack([fit_to_window(frames[s:s + max_len], max_len) for s in starts])
+    _, (start, end) = librosa.effects.trim(audio, top_db=SPEECH_TOP_DB)
+    speech = audio[start:end]
+    window = (MAX_LEN - 1) * HOP_LENGTH  # samples that give exactly MAX_LEN frames
+    lead = int(LEAD_SECONDS * SAMPLE_RATE)
+    room = window - lead
+
+    starts = [0]
+    if len(speech) > room:
+        starts = [*range(0, len(speech) - room, room // 2), len(speech) - room]
+
+    windows = np.zeros((len(starts), window), dtype=np.float32)
+    for row, s in zip(windows, starts):
+        piece = speech[s:s + room]
+        row[lead:lead + len(piece)] = piece
+    return np.stack([fit_to_window(mfcc_frames(row)) for row in windows])

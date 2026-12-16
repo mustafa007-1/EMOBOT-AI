@@ -39,12 +39,12 @@ from pydub import AudioSegment
 
 try:  # package import: `uvicorn backend.app:app` from the repo root
     from .features import (EMOTIONS, MAX_LEN, N_MFCC, RES_TYPE, SAMPLE_RATE,
-                           load_audio, mfcc_frames, sliding_windows)
+                           load_audio, speech_windows)
     from .fusion import (DEFAULT_TEXT_NEUTRAL_THRESHOLD, DEFAULT_VOICE_THRESHOLD,
                          classify_text_intent, fuse)
 except ImportError:  # script import: `cd backend && uvicorn app:app`
     from features import (EMOTIONS, MAX_LEN, N_MFCC, RES_TYPE, SAMPLE_RATE,
-                          load_audio, mfcc_frames, sliding_windows)
+                          load_audio, speech_windows)
     from fusion import (DEFAULT_TEXT_NEUTRAL_THRESHOLD, DEFAULT_VOICE_THRESHOLD,
                         classify_text_intent, fuse)
 
@@ -116,7 +116,7 @@ def warm_up(models: Models) -> None:
     started = time.perf_counter()
     silence = np.zeros(SAMPLE_RATE, dtype=np.float32)
     librosa.resample(silence, orig_sr=48000, target_sr=SAMPLE_RATE, res_type=RES_TYPE)
-    models.acoustic(sliding_windows(mfcc_frames(silence)).astype(np.float32))
+    models.acoustic(speech_windows(silence).astype(np.float32))
     logger.info("Warm-up finished in %d ms", (time.perf_counter() - started) * 1000)
 
 
@@ -166,7 +166,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="EmoVoice AI — Multimodal Emotion Fusion API", version="2.2.0", lifespan=lifespan)
+app = FastAPI(title="EmoVoice AI — Multimodal Emotion Fusion API", version="2.3.0", lifespan=lifespan)
 
 
 def too_large_message() -> str:
@@ -248,7 +248,7 @@ def decode_audio(path: Path) -> AudioSegment:
 
 
 def predict_voice_emotion(models: Models, wav_path: Path) -> Tuple[str, float, Dict[str, float]]:
-    windows = sliding_windows(mfcc_frames(load_audio(wav_path))).astype(np.float32)
+    windows = speech_windows(load_audio(wav_path)).astype(np.float32)
     probabilities = models.acoustic(windows).mean(axis=0)  # average over windows of long clips
     best = int(np.argmax(probabilities))
     distribution = {emotion: round(float(p), 4) for emotion, p in zip(EMOTIONS, probabilities)}
