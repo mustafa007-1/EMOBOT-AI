@@ -5,7 +5,7 @@
 EmoVoice AI listens to the words and the tone of voice separately, then combines the two to catch what text alone misses, such as sarcasm, quiet disappointment and hidden frustration.
 
 [![tests](https://github.com/mustafa007-1/EMOBOT-AI/actions/workflows/tests.yml/badge.svg)](https://github.com/mustafa007-1/EMOBOT-AI/actions/workflows/tests.yml)
-![Python](https://img.shields.io/badge/Python-3.10%20to%203.14-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11%20to%203.14-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
 ![Keras](https://img.shields.io/badge/Voice-LSTM%20%7C%20Keras-D00000?logo=keras&logoColor=white)
 ![DistilBERT](https://img.shields.io/badge/Text-DistilBERT-FFD21E?logo=huggingface&logoColor=black)
@@ -61,7 +61,7 @@ The two paths are independent. If no words are recognised, or the speech service
 |---|---|
 | **Voice emotion** (LSTM) | **92.88%** test accuracy on RAVDESS, reported from the original training run with a stratified random 80/20 split of clips |
 | **Full pipeline** | Checked on 16 December 2026 with the real models and computer-generated speech: all 3 clips (2 WAV, 1 Opus) were transcribed correctly and given the right text sentiment, in 0.6 to 1.9 seconds each |
-| **Tests** | 76 tests pass on Python 3.10, 3.12 and 3.14, including 11 that drive the web page in a real browser |
+| **Tests** | 76 tests pass on Python 3.11 and 3.14, including 11 that drive the web page in a real browser |
 
 **About the 92.88%.** A random split puts different clips from the *same actors* in both the training and test sets, so this figure measures voices the model has already heard. Accuracy on new speakers is usually lower. To measure it, train with `--split actor` ([how](#training-your-own-model)) and report both numbers.
 
@@ -203,7 +203,7 @@ EMOBOT-AI/
 
 **Requirements**
 
-- **Python 3.10 to 3.14**
+- **Python 3.11 to 3.14**
 - **FFmpeg**, including `ffprobe`, on your `PATH`
   - Windows: `winget install Gyan.FFmpeg`, then open a new terminal
   - macOS: `brew install ffmpeg`

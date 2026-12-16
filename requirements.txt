@@ -1,5 +1,5 @@
 # EmoVoice AI — runtime + training dependencies
-# Python 3.10 – 3.14. FFmpeg must also be installed and on PATH (see README).
+# Python 3.11 – 3.14 (Keras 3.14 does not support 3.10). FFmpeg must also be installed and on PATH (see README).
 #
 # Install:  pip install -r requirements.txt
 # CPU-only PyTorch (smaller download), install it first:
