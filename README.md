@@ -1,141 +1,294 @@
-# EmoVoice AI — Multimodal Speech Emotion Recognition
+# EmoVoice AI
+
+**Multimodal Speech Emotion Recognition: what you say, and how you say it**
+
+EmoVoice AI listens to the words and the tone of voice separately, then combines the two to catch what text alone misses, such as sarcasm, quiet disappointment and hidden frustration.
 
 [![tests](https://github.com/mustafa007-1/EMOBOT-AI/actions/workflows/tests.yml/badge.svg)](https://github.com/mustafa007-1/EMOBOT-AI/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3.10%20to%203.14-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
+![Keras](https://img.shields.io/badge/Voice-LSTM%20%7C%20Keras-D00000?logo=keras&logoColor=white)
+![DistilBERT](https://img.shields.io/badge/Text-DistilBERT-FFD21E?logo=huggingface&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-blue)
 
-EmoVoice AI listens to **what** you say and **how** you say it, then fuses both signals to catch emotions that text-only systems miss: sarcasm, quiet disappointment, hidden frustration.
-
-> *"Great job."* said through gritted teeth → text says **positive**, voice says **angry** → **Sarcasm or Passive-Aggressive Tone Detected**
-
-Built as a Deep Learning course project (BS Artificial Intelligence, Bahria University, H-11 Campus).
+Deep Learning course project · BS Artificial Intelligence · Bahria University, H-11 Campus, Islamabad
 
 ---
 
 ## Contents
 
-- [How it works](#how-it-works)
-- [Quick start](#quick-start)
-- [Using the app](#using-the-app)
-- [API reference](#api-reference)
+- [What it does](#what-it-does)
+- [Key results](#key-results)
+- [App features](#app-features)
+- [System architecture](#system-architecture)
+- [The four modules](#the-four-modules)
+- [How a decision is made](#how-a-decision-is-made)
+- [Tech stack](#tech-stack)
+- [Repository structure](#repository-structure)
+- [Getting started](#getting-started)
 - [Configuration](#configuration)
-- [Fusion rules](#fusion-rules)
-- [The acoustic model](#the-acoustic-model)
 - [Training your own model](#training-your-own-model)
+- [API endpoints](#api-endpoints)
 - [Testing](#testing)
-- [Project structure](#project-structure)
-- [Known limitations & roadmap](#known-limitations--roadmap)
+- [Limitations and roadmap](#limitations-and-roadmap)
+- [Author](#author)
+- [Data sources and acknowledgements](#data-sources-and-acknowledgements)
+- [References](#references)
 
 ---
 
-## How it works
+## What it does
+
+*"Great job."* said through gritted teeth is positive as text and angry as sound. A system that reads only the transcript gets it wrong. EmoVoice AI answers three questions about every recording:
+
+| # | Question | How the system answers it |
+|---|---|---|
+| 1 | **What** was said, and is it positive or negative? | Google speech recognition writes the transcript; **DistilBERT** scores its sentiment |
+| 2 | **How** was it said? | An **LSTM** trained on RAVDESS hears one of 8 emotions in the tone of voice |
+| 3 | **What does it mean together?** | A rule-based **fusion engine** combines the two into one decision |
+
+The two paths are independent. If no words are recognised, or the speech service cannot be reached, you still get the voice emotion instead of an error.
+
+![Result page: transcript, text intent, voice emotion, fused decision and the breakdown of all 8 emotions](docs/app.png)
+
+*Screenshot from a test run: the audio is a generated tone and the transcript is a sample.*
+
+---
+
+## Key results
+
+| Module | Result |
+|---|---|
+| **Voice emotion** (LSTM) | **92.88%** test accuracy on RAVDESS, reported from the original training run with a stratified random 80/20 split of clips |
+| **Full pipeline** | Checked on 16 December 2026 with the real models and computer-generated speech: all 3 clips (2 WAV, 1 Opus) were transcribed correctly and given the right text sentiment, in 0.6 to 1.9 seconds each |
+| **Tests** | 76 tests pass on Python 3.10, 3.12 and 3.14, including 11 that drive the web page in a real browser |
+
+**About the 92.88%.** A random split puts different clips from the *same actors* in both the training and test sets, so this figure measures voices the model has already heard. Accuracy on new speakers is usually lower. To measure it, train with `--split actor` ([how](#training-your-own-model)) and report both numbers.
+
+---
+
+## App features
+
+| Feature | Details |
+|---|---|
+| Push-to-talk recording | Hold the button, or hold Space or Enter when it is focused. Stops by itself just before the 30-second limit |
+| File upload | Choose or drop a WAV, MP3, M4A, AAC, OGG, Opus, FLAC, WebM or MP4 file, up to 10 MB and 30 seconds. WhatsApp voice notes (`.opus`) work |
+| Result card | Transcript, text intent, voice emotion, fused decision, and which of the two signals were used |
+| Emotion breakdown | The probability of each of the 8 voice emotions |
+| Clear errors | Silent, too short, too long, unreadable and oversized audio each get their own message |
+| Phones and keyboard | The layout fits small screens, and every control works without a mouse |
+| No outside page files | Styles and icons are stored in the repository, so the page itself loads without internet |
+
+---
+
+## System architecture
 
 ```mermaid
 flowchart LR
-    A[Browser<br/>MediaRecorder / file upload] -- "POST /analyze (.webm/.wav/.mp3…)" --> B[FastAPI]
-    B --> C[FFmpeg decode<br/>via pydub]
-    C -- "mono, native rate" --> D[40 MFCCs × 150 frames<br/>librosa]
-    D --> E[LSTM<br/>Keras · RAVDESS]
-    E --> V[Voice emotion<br/>8 classes]
-    C -- "mono, 16 kHz, normalized" --> F[Google Web Speech<br/>ASR]
-    F --> G[DistilBERT SST-2<br/>Hugging Face]
-    G --> T[Text intent<br/>pos / neg / neutral]
-    V --> H{Rule-based<br/>fusion engine}
-    T --> H
-    H -- JSON --> A
+    A["Web page<br/>record or upload"] -- "POST /analyze" --> B["FastAPI<br/>checks the file"]
+    B --> C["FFmpeg<br/>decodes the audio"]
+
+    subgraph VOICE["Voice path: how it was said"]
+        D["40 MFCCs x 150 frames<br/>librosa"] --> E["LSTM<br/>trained on RAVDESS"]
+    end
+
+    subgraph TEXT["Text path: what was said"]
+        F["Speech recognition<br/>Google, over HTTPS"] --> G["DistilBERT<br/>sentiment"]
+    end
+
+    C -- "mono, original rate" --> D
+    C -- "mono, 16 kHz, normalised" --> F
+    E -- "1 of 8 emotions" --> H["Fusion engine<br/>rules"]
+    G -- "positive, negative<br/>or neutral" --> H
+    H -- "JSON" --> R["Result card"]
 ```
-
-| Layer | Technology | Role |
-|---|---|---|
-| Frontend | HTML, Tailwind CSS, vanilla JS, MediaRecorder API | Push-to-talk recording, file upload, results display |
-| API | FastAPI + Uvicorn | Validation, orchestration, temp-file lifecycle |
-| Preprocessing | pydub + FFmpeg | Decode any browser codec into two WAV copies (one per path) |
-| Linguistic path | Google Web Speech API → DistilBERT (SST-2) | Transcript → text sentiment |
-| Acoustic path | librosa MFCCs → 2-layer LSTM | Tone of voice → 8 RAVDESS emotions |
-| Decision | Rule-based fusion (`backend/fusion.py`) | Reconciles the two signals into one interpretation |
-
-The two paths are **independent**: if no speech is recognized, or the ASR service is unreachable, you still get the voice emotion and a voice-only decision instead of an error.
 
 ---
 
-## Quick start
+## The four modules
 
-### 1. Prerequisites
+| Module | Method | Input | Output | Code |
+|---|---|---|---|---|
+| **1. Speech to text** | Google Web Speech API | 16 kHz audio | Transcript, or the reason there is none | `backend/app.py` |
+| **2. Text intent** | DistilBERT fine-tuned on SST-2 | Transcript | Positive, negative, or neutral when confidence is below 0.70 | `backend/app.py` |
+| **3. Voice emotion** | 2-layer LSTM | 40 MFCCs × 150 frames (about 3.5 s) | Probabilities for neutral, calm, happy, sad, angry, fearful, disgust, surprised | `backend/features.py`, `train_model.py` |
+| **4. Fusion** | Hand-written rules | Text intent and voice emotion | One decision, and which signals were used | `backend/fusion.py` |
 
-- **Python 3.10 – 3.13.** Python 3.14 does not work yet: TensorFlow publishes no 3.14 wheels. If several versions are installed on Windows, pick one explicitly with `py -3.13 -m venv .venv`.
-- **FFmpeg** (including `ffprobe`) on your `PATH`
-  - Windows: `winget install Gyan.FFmpeg` (then open a new terminal)
+**The LSTM**
+
+```text
+Input(150, 40) → LSTM(128, sequences) → Dropout(0.3) → LSTM(64) → Dropout(0.3)
+               → Dense(64, relu) → Dense(8, softmax)
+```
+
+| Setting | Value |
+|---|---|
+| Training | Adam · sparse categorical cross-entropy · batch size 32 · up to 50 epochs · balanced class weights |
+| Short clips | Padded with zeros to 150 frames |
+| Long clips | Split into windows that overlap by half; their probabilities are averaged, so the whole recording counts |
+
+Training and the API share the same feature code, so the model always sees audio processed in the same way.
+
+---
+
+## How a decision is made
+
+```mermaid
+flowchart TD
+    A(["Transcript and<br/>voice emotion"]) --> B{"Any words<br/>recognised?"}
+    B -- No --> C{"Voice confidence<br/>at least 0.40?"}
+    C -- Yes --> D["Voice only:<br/>report the tone"]
+    C -- No --> E["Insufficient data"]
+    B -- Yes --> F{"Voice confidence<br/>at least 0.40?"}
+    F -- No --> G["Text only:<br/>report the words"]
+    F -- Yes --> H["Combine both<br/>using the table below"]
+```
+
+| Text ↓ / Voice → | angry, disgust | fearful | sad | calm, neutral | happy, surprised | not confident |
+|---|---|---|---|---|---|---|
+| **Positive** | Sarcasm or Passive-Aggressive Tone | Sarcasm or Passive-Aggressive Tone | Bittersweet / Melancholic Positivity | Calm Positive / Content | Genuine Positive Emotion | Positive Intent |
+| **Negative** | High Hostility • Anger | Deep Emotional Distress | Deep Emotional Distress | Calm Negative / Disappointed Tone | Negative Intent | Negative Intent |
+| **Neutral** | Hidden Anger / Frustration | Underlying Sadness or Anxiety | Underlying Sadness or Anxiety | Neutral Emotional State | Subtle Positive Emotion | Neutral Emotional State |
+
+**Try it:**
+
+| Say | Tone | Expected decision |
+|---|---|---|
+| "Perfect, just perfect." | Angry | Sarcasm or Passive-Aggressive Tone |
+| "That's really bad." | Calm, flat | Calm Negative / Disappointed Tone |
+| "This is amazing!" | Happy | Genuine Positive Emotion |
+
+---
+
+## Tech stack
+
+| Layer | Tools |
+|---|---|
+| Voice model | TensorFlow, Keras 3, librosa, resampy |
+| Text model | Hugging Face Transformers, PyTorch |
+| Speech recognition | SpeechRecognition with Google's Web Speech API |
+| Backend API | FastAPI, Uvicorn, pydub, FFmpeg |
+| Frontend | HTML, vanilla JavaScript, Tailwind CSS (compiled into the repository), MediaRecorder |
+| Training and evaluation | scikit-learn, NumPy |
+| Testing | pytest, Playwright, GitHub Actions |
+
+---
+
+## Repository structure
+
+```text
+EMOBOT-AI/
+├── backend/
+│   ├── app.py                    # API: checks, decoding, the models, web page, errors
+│   ├── features.py               # MFCC features, shared by training and the API
+│   └── fusion.py                 # fusion rules (pure functions)
+├── frontend/
+│   ├── index.html                # the web page
+│   └── tailwind.css              # generated from the classes used in index.html
+├── models/
+│   └── ser_lstm_model.keras      # the trained LSTM
+├── data/
+│   └── README.md                 # where to get RAVDESS (goes in data/ravdess/, not in Git)
+├── tests/                        # pytest suite (76 tests)
+├── docs/                         # screenshots
+├── train_model.py                # training script
+├── requirements.txt              # needed to run and train
+├── requirements-dev.txt          # needed to run the tests
+└── .github/workflows/tests.yml   # runs the tests on every push and pull request
+```
+
+---
+
+## Getting started
+
+**Requirements**
+
+- **Python 3.10 to 3.14**
+- **FFmpeg**, including `ffprobe`, on your `PATH`
+  - Windows: `winget install Gyan.FFmpeg`, then open a new terminal
   - macOS: `brew install ffmpeg`
   - Ubuntu/Debian: `sudo apt install ffmpeg`
-  - Check with `ffmpeg -version`
-- An internet connection (Google speech recognition, plus a one-time ~270 MB download of the DistilBERT model on first start)
+- An **internet connection** for speech recognition, and for a one-time download of about 270 MB (DistilBERT) on first start
 
-### 2. Install
+**Install**
 
 ```bash
 git clone https://github.com/mustafa007-1/EMOBOT-AI.git
 cd EMOBOT-AI
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
 
-python -m venv .venv            # Windows with Python 3.14 as default: py -3.13 -m venv .venv
-# Windows:      .venv\Scripts\activate
-# macOS/Linux:  source .venv/bin/activate
-
-# Optional but recommended: CPU-only PyTorch is a much smaller download
+# Optional: the CPU-only version of PyTorch is a much smaller download
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 
 pip install -r requirements.txt
 ```
 
-### 3. Run the backend
-
-From the **repository root**:
+**Run**
 
 ```bash
-uvicorn backend.app:app --reload
+uvicorn backend.app:app
 ```
 
-Wait for `Application startup complete.` — the first launch takes longer while the sentiment model downloads. Check it's alive at <http://127.0.0.1:8000/health>; interactive API docs are at <http://127.0.0.1:8000/docs>.
+Wait for `Application startup complete.`, then open **http://127.0.0.1:8000** and allow the microphone when the browser asks. The first start takes longer because of the download.
 
-### 4. Open the frontend
+The page also works from another server, such as Live Server in VS Code. It then expects the backend at `http://127.0.0.1:8000`; for a different address, open `index.html?api=http://host:port`.
 
-Either:
-
-- **VS Code:** open `frontend/index.html` and click **Go Live** (Live Server extension, bottom-right), or
-- **Any terminal:** `python -m http.server 5500 --directory frontend` and visit <http://127.0.0.1:5500>
-
-Allow microphone access when the browser asks.
+> Browsers allow the microphone only on `localhost` or over HTTPS. To record from a phone, put the app behind HTTPS. Uploading files works either way.
 
 ---
 
-## Using the app
+## Configuration
 
-- **Live recording:** press and hold **HOLD TO RECORD**, speak, release.
-- **Upload:** pick a `.wav`, `.mp3`, `.webm`, `.m4a`, `.ogg`, `.flac` or `.mp4` file (max 10 MB, 0.3 – 30 s).
+Every setting has a default and can be changed with an environment variable.
 
-The result card shows the transcript, text intent with confidence, voice emotion with confidence, the fused decision, which modalities contributed, and a breakdown of all 8 voice-emotion probabilities. The record button also works from the keyboard: focus it and hold Space or Enter.
-
-Try these to see fusion at work:
-
-| Say | Tone | Expected decision |
+| Variable | Default | Purpose |
 |---|---|---|
-| "Perfect, just perfect." | Angry / hostile | Sarcasm or Passive-Aggressive Tone Detected |
-| "That's really bad." | Calm, flat | Calm Negative / Disappointed Tone |
-| "I'm fine." | Sad, shaky | Bittersweet / Melancholic Positivity |
-| "This is amazing!" | Happy | Genuine Positive Emotion |
+| `EMOVOICE_MODEL_PATH` | `models/ser_lstm_model.keras` | Acoustic model file |
+| `EMOVOICE_SENTIMENT_MODEL` | `distilbert/distilbert-base-uncased-finetuned-sst-2-english` | Hugging Face text model |
+| `EMOVOICE_VOICE_THRESHOLD` | `0.40` | Minimum voice confidence used by fusion |
+| `EMOVOICE_TEXT_NEUTRAL_THRESHOLD` | `0.70` | Text confidence below this counts as neutral |
+| `EMOVOICE_MAX_UPLOAD_MB` | `10` | Upload size limit |
+| `EMOVOICE_MIN_AUDIO_SECONDS` / `EMOVOICE_MAX_AUDIO_SECONDS` | `0.3` / `30` | Accepted clip length |
+| `EMOVOICE_ASR_LANGUAGE` | `en-US` | Speech recognition language |
+| `EMOVOICE_ASR_TIMEOUT` | `10` | Seconds before the ASR call gives up |
+| `EMOVOICE_ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
+| `EMOVOICE_HOST` / `EMOVOICE_PORT` | `127.0.0.1` / `8000` | Bind address when run with `python backend/app.py` |
 
-If the backend runs somewhere other than `127.0.0.1:8000`, open the page as `index.html?api=http://host:port`.
+Example (PowerShell): `$env:EMOVOICE_VOICE_THRESHOLD="0.5"; uvicorn backend.app:app`
+
+If you change the upload or length limits, also change `MAX_UPLOAD_MB` and `MAX_RECORDING_MS` in `frontend/index.html`.
 
 ---
 
-## API reference
+## Training your own model
 
-### `POST /analyze`
+1. Download RAVDESS from [Kaggle](https://www.kaggle.com/datasets/uwrfkaggler/ravdess-emotional-speech-audio) and extract it into `data/ravdess/`. Any folder layout works; duplicate clips and song clips are skipped.
+2. Run one of these:
 
-Multipart form upload with one field, `file`.
+| Command | What it measures | Saved as |
+|---|---|---|
+| `python train_model.py` | Random split of clips, as for the 92.88% result | `models/ser_lstm_model.keras` (**replaces** the model the API uses) |
+| `python train_model.py --split actor` | Accuracy on speakers the model has never heard | `models/ser_lstm_model.actor.keras` (the API's model is left alone) |
+
+Each run also saves a `.metrics.json` file (accuracy, results per emotion, confusion matrix, settings) and a `.history.csv` file (loss and accuracy per epoch). Files are written only when training finishes, so stopping early never damages an existing model.
+
+The test set is never used to make training decisions, and `--seed` (default 42) makes runs repeatable. For all options, run `python train_model.py --help`.
+
+---
+
+## API endpoints
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /` | – | Opens the web page |
+| `POST /analyze` | Form upload with one field, `file` | The full analysis (below) |
+| `GET /health` | – | `{"status": "ok", "models_loaded": true}` |
+| `GET /docs` | – | Interactive API documentation |
 
 ```bash
 curl -X POST http://127.0.0.1:8000/analyze -F "file=@sample.wav"
 ```
-
-**200 OK**
 
 ```json
 {
@@ -157,104 +310,20 @@ curl -X POST http://127.0.0.1:8000/analyze -F "file=@sample.wav"
 
 | Field | Values |
 |---|---|
-| `transcript` | Recognized text, or `null` when nothing was transcribed (`asr_status` says why) |
-| `text_intent.label` | `POSITIVE`, `NEGATIVE`, `NEUTRAL` (low-confidence polarity), or `N/A` (no speech) |
-| `text_intent.raw_label` | The sentiment model's original output before the neutral threshold |
-| `fusion_mode` | `multimodal` · `text_only` (voice confidence too low) · `voice_only` (no speech recognized) · `none` |
-| `asr_status` | `ok` · `no_speech` · `unavailable` (speech service unreachable) |
+| `transcript` | Recognised text, or `null` when there is none (`asr_status` says why) |
+| `text_intent.label` | `POSITIVE`, `NEGATIVE`, `NEUTRAL` (low confidence) or `N/A` (no words) |
+| `text_intent.raw_label` | The sentiment model's own label, before the neutral threshold |
+| `fusion_mode` | `multimodal`, `text_only` (voice not confident), `voice_only` (no words) or `none` |
+| `asr_status` | `ok`, `no_speech` or `unavailable` (speech service not reachable) |
 
-**Errors** return `{"detail": "<human-readable message>"}`:
+Errors return `{"detail": "<message>"}`:
 
 | Status | When |
 |---|---|
-| 413 | File larger than the upload limit |
-| 415 | Unsupported file extension |
-| 422 | Empty, undecodable, silent, too short or too long audio |
-| 500 | Unexpected server error (details in the server log) |
-
-Oversized uploads are refused from their `Content-Length` header before the body is read, and audio is decoded only up to the length limit, so a small but very long compressed file cannot exhaust memory. All error responses carry CORS headers, so the browser shows the real message.
-
-### `GET /health`
-
-`{"status": "ok", "models_loaded": true}`
-
----
-
-## Configuration
-
-Every setting has a sensible default and can be overridden with an environment variable:
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `EMOVOICE_MODEL_PATH` | `models/ser_lstm_model.keras` | Acoustic model file |
-| `EMOVOICE_SENTIMENT_MODEL` | `distilbert/distilbert-base-uncased-finetuned-sst-2-english` | Hugging Face text model |
-| `EMOVOICE_VOICE_THRESHOLD` | `0.40` | Minimum voice confidence used by fusion |
-| `EMOVOICE_TEXT_NEUTRAL_THRESHOLD` | `0.70` | Text confidence below this counts as neutral |
-| `EMOVOICE_MAX_UPLOAD_MB` | `10` | Upload size limit |
-| `EMOVOICE_MIN_AUDIO_SECONDS` / `EMOVOICE_MAX_AUDIO_SECONDS` | `0.3` / `30` | Accepted clip length |
-| `EMOVOICE_ASR_LANGUAGE` | `en-US` | Speech recognition language |
-| `EMOVOICE_ASR_TIMEOUT` | `10` | Seconds before the ASR call gives up |
-| `EMOVOICE_ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins |
-| `EMOVOICE_HOST` / `EMOVOICE_PORT` | `127.0.0.1` / `8000` | Bind address when run with `python backend/app.py` |
-
-Example (PowerShell): `$env:EMOVOICE_VOICE_THRESHOLD="0.5"; uvicorn backend.app:app`
-
----
-
-## Fusion rules
-
-Voice predictions count only when their confidence is at least `EMOVOICE_VOICE_THRESHOLD`; otherwise the decision falls back to text alone.
-
-| Text intent ↓ / Voice → | angry, disgust | fearful | sad | calm, neutral | happy, surprised / unreliable |
-|---|---|---|---|---|---|
-| **Positive** | Sarcasm or Passive-Aggressive Tone | Sarcasm or Passive-Aggressive Tone | Bittersweet / Melancholic Positivity | Calm Positive / Content | Genuine Positive Emotion |
-| **Negative** | High Hostility • Anger Detected | Deep Emotional Distress | Deep Emotional Distress | Calm Negative / Disappointed Tone | Negative Intent |
-| **Neutral** | Hidden Anger / Frustration | Underlying Sadness or Anxiety | Underlying Sadness or Anxiety | Neutral Emotional State | Subtle Positive Emotion *(happy/surprised)* · Neutral Emotional State *(unreliable)* |
-| **No speech** | `Voice-only: <Emotion> tone (speech not transcribed)` if voice is reliable, else *Insufficient data for fusion analysis.* | | | | |
-
----
-
-## The acoustic model
-
-| | |
-|---|---|
-| Dataset | [RAVDESS](https://zenodo.org/records/1188976) speech subset — 24 actors, 1,440 clips, 8 emotions |
-| Features | 40 MFCCs per frame, 150 frames (≈3.5 s at 22.05 kHz), zero-padded/truncated |
-| Architecture | `Input(150,40) → LSTM(128, seq) → Dropout(0.3) → LSTM(64) → Dropout(0.3) → Dense(64, relu) → Dense(8, softmax)` |
-| Training | Adam, sparse categorical cross-entropy, batch 32, up to 50 epochs, balanced class weights |
-| Reported result | **92.88 %** test accuracy (stratified random 80/20 split of clips) |
-
-Clips longer than 3.5 s are scored with 50 %-overlapping windows whose probabilities are averaged, so the model hears the whole utterance.
-
-**About that number.** A random split puts different clips from the *same actors* in both train and test sets, so 92.88 % measures recognition of voices the model has already heard. For a stricter, speaker-independent figure, retrain with `--split actor` (below) and report both.
-
----
-
-## Training your own model
-
-1. Download RAVDESS from [Kaggle](https://www.kaggle.com/datasets/uwrfkaggler/ravdess-emotional-speech-audio) and extract it into `data/ravdess/`. Any nesting works; duplicate copies of the same clip are detected and skipped automatically, and so are song clips if you downloaded the full RAVDESS release.
-2. Train:
-
-```bash
-# Same protocol as the reported result (stratified random split)
-python train_model.py
-
-# Speaker-independent evaluation: test actors never seen in training
-python train_model.py --split actor
-
-# All options
-python train_model.py --help
-```
-
-The script holds out a test set, carves a validation set from the remaining data for early stopping and checkpointing (the test set is never used for training decisions), and writes:
-
-- `models/ser_lstm_model.keras` — best epoch by validation loss
-- `models/ser_lstm_model.metrics.json` — test accuracy, per-class precision/recall/F1, confusion matrix, run config
-- `models/ser_lstm_model.history.csv` — per-epoch loss and accuracy (handy for plots)
-
-Runs are reproducible: `--seed` (default 42) seeds Python, NumPy and TensorFlow.
-
-Feature extraction lives in `backend/features.py` and is shared by training and the API, so the model always sees identically computed features.
+| 413 | The file is over the size limit |
+| 415 | The file type is not supported |
+| 422 | The audio is empty, unreadable, silent, too short or too long |
+| 500 | Unexpected error; details are in the server log |
 
 ---
 
@@ -265,55 +334,68 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The suite covers every fusion rule, feature parity with the original training code, the API's success and failure paths (using fake models — no internet needed) including a real browser-style WebM/Opus upload, RAVDESS filename parsing, and a smoke test against the real `.keras` model. FFmpeg is required. GitHub Actions runs the same suite on every push and pull request.
+| Suite | What it checks | Tests |
+|---|---|---|
+| `test_fusion.py` | The fusion rules and confidence thresholds | 24 |
+| `test_api.py` | Uploads, audio formats, limits, error messages | 18 |
+| `test_frontend.py` | The web page in real Chrome with a fake microphone | 11 |
+| `test_transcriber.py` | Speech-service failures, and that recordings are sent encrypted | 9 |
+| `test_train.py` | Dataset parsing, and that training never damages the served model | 9 |
+| `test_features.py` | Features match the original training code | 4 |
+| `test_real_model.py` | The real LSTM loads and predicts | 1 |
+| **Total** | | **76** |
 
----
+The tests need FFmpeg but no internet. The browser tests use your installed Google Chrome and are skipped if it is missing.
 
-## Project structure
+**Changing the page's styles:** after adding or removing Tailwind classes in `index.html`, rebuild the stylesheet (needs Node.js):
 
-```
-EMOBOT-AI/
-├── .github/workflows/tests.yml  # CI: pytest on every push / PR
-├── backend/
-│   ├── app.py          # FastAPI app: validation, preprocessing, inference, response
-│   ├── features.py     # MFCC extraction shared by training and serving
-│   └── fusion.py       # Rule-based fusion engine (pure functions)
-├── frontend/
-│   └── index.html      # Single-page UI
-├── models/
-│   └── ser_lstm_model.keras
-├── data/
-│   ├── README.md       # where to get the dataset
-│   └── ravdess/        # put the dataset here (not committed)
-├── tests/              # pytest suite
-├── train_model.py      # training script (CLI)
-├── pyproject.toml      # pytest configuration
-├── requirements.txt
-└── requirements-dev.txt
+```bash
+echo "@tailwind base; @tailwind components; @tailwind utilities;" > input.css
+npx tailwindcss@3 -i input.css -o frontend/tailwind.css --content frontend/index.html --minify
 ```
 
 ---
 
-## Known limitations & roadmap
+## Limitations and roadmap
 
 **Limitations**
 
-- English only (ASR language, SST-2 sentiment model, RAVDESS actors).
-- Speech recognition uses Google's free web API: needs internet, sends audio to Google, and is rate-limited — fine for a demo, not for production.
-- RAVDESS is acted, studio-quality speech; real microphones, accents and background noise lower acoustic accuracy.
-- Fusion is hand-written rules, not learned.
+- English only: the speech recognition setting, the sentiment model and the RAVDESS actors are all English.
+- Recordings are sent to Google for transcription, over an encrypted connection. The free service is rate-limited and suits a demo, not production.
+- RAVDESS is acted speech recorded in a studio. Real microphones, accents and background noise lower the accuracy.
+- The fusion rules are written by hand, not learned from data.
 
 **Roadmap**
 
-- Local Whisper ASR for privacy and offline use
-- Learned (neural) fusion over text embeddings and acoustic features
+- Whisper running locally, for privacy and offline use
+- Learned fusion of text and voice features
 - Docker image and cloud deployment
 
 ---
 
-## Acknowledgements
+## Author
 
-- Livingstone, S. R., & Russo, F. A. (2018). *The Ryerson Audio-Visual Database of Emotional Speech and Song (RAVDESS).* PLoS ONE 13(5): e0196391. Dataset licensed CC BY-NC-SA 4.0.
-- Sentiment model: `distilbert-base-uncased-finetuned-sst-2-english` by Hugging Face.
+**Mustafa Waheed** · [@mustafa007-1](https://github.com/mustafa007-1) · BS Artificial Intelligence, Bahria University, H-11 Campus
 
-**Author:** Mustafa Waheed — Deep Learning, BS AI, Bahria University (H-11 Campus).
+**Related project:** [EMOBOT](https://github.com/mustafa007-1/EMOBOT), a text chatbot that replies with the user's mood in mind.
+
+---
+
+## Data sources and acknowledgements
+
+| Source | Used for |
+|---|---|
+| [RAVDESS](https://zenodo.org/records/1188976) speech clips: 24 actors, 1,440 clips, 8 emotions (CC BY-NC-SA 4.0) | Training and testing the voice model |
+| [DistilBERT SST-2](https://huggingface.co/distilbert/distilbert-base-uncased-finetuned-sst-2-english) by Hugging Face | Text sentiment |
+| Google Web Speech API | Transcription |
+
+The code is released under the [MIT License](LICENSE). RAVDESS has its own non-commercial licence.
+
+---
+
+## References
+
+1. Livingstone, S. R. and Russo, F. A. (2018) The Ryerson Audio-Visual Database of Emotional Speech and Song (RAVDESS). *PLoS ONE*, 13(5), e0196391.
+2. Hochreiter, S. and Schmidhuber, J. (1997) Long Short-Term Memory. *Neural Computation*, 9(8), 1735–1780.
+3. Sanh, V. et al. (2019) DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter. *arXiv:1910.01108*.
+4. Socher, R. et al. (2013) Recursive Deep Models for Semantic Compositionality Over a Sentiment Treebank. *Proc. EMNLP*, 1631–1642.
