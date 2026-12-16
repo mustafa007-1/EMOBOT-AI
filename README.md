@@ -60,8 +60,9 @@ The two paths are independent. If no words are recognised, or the speech service
 | Module | Result |
 |---|---|
 | **Voice emotion** (LSTM) | **92.88%** test accuracy on RAVDESS, reported from the original training run with a stratified random 80/20 split of clips |
+| **Voice path in the app** | 88.5% on all 1,440 RAVDESS speech clips, with or without silence before the speech. This includes the clips the model was trained on, so it checks the app's audio handling, not accuracy on new voices |
 | **Full pipeline** | Checked on 16 December 2026 with the real models and computer-generated speech: all 3 clips (2 WAV, 1 Opus) were transcribed correctly and given the right text sentiment, in 0.6 to 1.9 seconds each |
-| **Tests** | 76 tests pass on Python 3.11 and 3.14, including 11 that drive the web page in a real browser |
+| **Tests** | 81 tests pass on Python 3.11 and 3.14, including 11 that drive the web page in a real browser |
 
 **About the 92.88%.** A random split puts different clips from the *same actors* in both the training and test sets, so this figure measures voices the model has already heard. Accuracy on new speakers is usually lower. To measure it, train with `--split actor` ([how](#training-your-own-model)) and report both numbers.
 
@@ -124,10 +125,10 @@ Input(150, 40) → LSTM(128, sequences) → Dropout(0.3) → LSTM(64) → Dropou
 | Setting | Value |
 |---|---|
 | Training | Adam · sparse categorical cross-entropy · batch size 32 · up to 50 epochs · balanced class weights |
-| Short clips | Padded with zeros to 150 frames |
-| Long clips | Split into windows that overlap by half; their probabilities are averaged, so the whole recording counts |
+| Every recording | Silence at both ends is removed, then each window is laid out like a training clip: 1 second of quiet, the speech, quiet to the end. The model is unreliable on any other layout |
+| Long recordings | Speech is split into windows that overlap by half; their probabilities are averaged, so the whole recording counts |
 
-Training and the API share the same feature code, so the model always sees audio processed in the same way.
+Training and the API share the same feature code (`backend/features.py`).
 
 ---
 
@@ -189,7 +190,7 @@ EMOBOT-AI/
 │   └── ser_lstm_model.keras      # the trained LSTM
 ├── data/
 │   └── README.md                 # where to get RAVDESS (goes in data/ravdess/, not in Git)
-├── tests/                        # pytest suite (76 tests)
+├── tests/                        # pytest suite (81 tests)
 ├── docs/                         # screenshots
 ├── train_model.py                # training script
 ├── requirements.txt              # needed to run and train
@@ -341,9 +342,9 @@ pytest
 | `test_frontend.py` | The web page in real Chrome with a fake microphone | 11 |
 | `test_transcriber.py` | Speech-service failures, and that recordings are sent encrypted | 9 |
 | `test_train.py` | Dataset parsing, and that training never damages the served model | 9 |
-| `test_features.py` | Features match the original training code | 4 |
+| `test_features.py` | Features match the original training code; silence around the speech makes no difference | 9 |
 | `test_real_model.py` | The real LSTM loads and predicts | 1 |
-| **Total** | | **76** |
+| **Total** | | **81** |
 
 The tests need FFmpeg but no internet. The browser tests use your installed Google Chrome and are skipped if it is missing.
 
@@ -362,7 +363,7 @@ npx tailwindcss@3 -i input.css -o frontend/tailwind.css --content frontend/index
 
 - English only: the speech recognition setting, the sentiment model and the RAVDESS actors are all English.
 - Recordings are sent to Google for transcription, over an encrypted connection. The free service is rate-limited and suits a demo, not production.
-- RAVDESS is acted speech recorded in a studio. Real microphones, accents and background noise lower the accuracy.
+- RAVDESS is acted speech recorded in a studio. Real microphones, accents and background noise lower the accuracy, noise especially.
 - The fusion rules are written by hand, not learned from data.
 
 **Roadmap**
