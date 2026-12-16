@@ -17,3 +17,6 @@ data/**/*.zip
 .idea/
 .DS_Store
 Thumbs.db
+
+# Unfinished training runs
+*.partial.keras

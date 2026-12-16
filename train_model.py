@@ -5,10 +5,11 @@ Examples
     # Default: stratified random split (same protocol as the original 92.88% run)
     python train_model.py
 
-    # Speaker-independent evaluation: test actors never appear in training
+    # Speaker-independent evaluation: test actors never appear in training.
+    # Saved as ser_lstm_model.actor.* so it does not replace the model the API serves.
     python train_model.py --split actor
 
-Outputs (next to --output):
+Outputs (next to --output, written only when training has finished):
     ser_lstm_model.keras        trained model (best epoch by validation loss)
     ser_lstm_model.metrics.json test accuracy, per-class report, confusion matrix, run config
     ser_lstm_model.history.csv  per-epoch loss/accuracy
@@ -34,6 +35,9 @@ from sklearn.model_selection import train_test_split
 from sklearn.utils.class_weight import compute_class_weight
 
 from backend.features import EMOTIONS, MAX_LEN, N_MFCC, extract_mfcc
+
+DEFAULT_OUTPUT = {"random": Path("models/ser_lstm_model.keras"),
+                  "actor": Path("models/ser_lstm_model.actor.keras")}
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 log = logging.getLogger("train")
@@ -114,6 +118,9 @@ def split_dataset(X, y, actors, mode: str, test_size: float, val_size: float, se
     indices = np.arange(len(y))
     if mode == "actor":
         unique_actors = np.unique(actors)
+        if len(unique_actors) < 3:
+            sys.exit(f"--split actor needs clips from at least 3 actors (train, validation, test); "
+                     f"found {len(unique_actors)}.")
         rng = np.random.default_rng(seed)
         shuffled = rng.permutation(unique_actors)
         n_test = max(1, round(len(unique_actors) * test_size))
@@ -156,7 +163,8 @@ def build_model():
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, default=Path("data/ravdess"))
-    parser.add_argument("--output", type=Path, default=Path("models/ser_lstm_model.keras"))
+    parser.add_argument("--output", type=Path, default=None,
+                        help="default: models/ser_lstm_model.keras, or ser_lstm_model.actor.keras with --split actor")
     parser.add_argument("--split", choices=["random", "actor"], default="random",
                         help="random: stratified clip split; actor: speaker-independent split")
     parser.add_argument("--test-size", type=float, default=0.2)
@@ -165,7 +173,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--patience", type=int, default=10, help="early-stopping patience (0 disables)")
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.output = args.output or DEFAULT_OUTPUT[args.split]
+    return args
 
 
 def main() -> None:
@@ -185,18 +195,25 @@ def main() -> None:
     class_weight = {int(c): float(w) for c, w in zip(np.unique(y[train]), weights)}
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    callbacks = [keras.callbacks.ModelCheckpoint(str(args.output), monitor="val_loss", save_best_only=True)]
+    # Checkpoints go to a temporary file, so stopping a run early never leaves a
+    # half-trained model where the API would load it.
+    checkpoint = args.output.with_suffix(".partial.keras")
+    callbacks = [keras.callbacks.ModelCheckpoint(str(checkpoint), monitor="val_loss", save_best_only=True)]
     if args.patience > 0:
         callbacks.append(keras.callbacks.EarlyStopping(monitor="val_loss", patience=args.patience,
                                                        restore_best_weights=True))
 
-    model = build_model()
-    model.summary(print_fn=log.info)
-    history = model.fit(X[train], y[train], validation_data=(X[val], y[val]),
-                        epochs=args.epochs, batch_size=args.batch_size,
-                        class_weight=class_weight, callbacks=callbacks, verbose=2)
+    try:
+        model = build_model()
+        model.summary(print_fn=log.info)
+        history = model.fit(X[train], y[train], validation_data=(X[val], y[val]),
+                            epochs=args.epochs, batch_size=args.batch_size,
+                            class_weight=class_weight, callbacks=callbacks, verbose=2)
+        model = keras.models.load_model(str(checkpoint))  # best checkpoint by validation loss
+        checkpoint.replace(args.output)
+    finally:
+        checkpoint.unlink(missing_ok=True)
 
-    model = keras.models.load_model(str(args.output))  # best checkpoint by validation loss
     test_loss, test_acc = model.evaluate(X[test], y[test], verbose=0)
     predictions = model.predict(X[test], verbose=0).argmax(axis=1)
     labels = list(range(len(EMOTIONS)))
